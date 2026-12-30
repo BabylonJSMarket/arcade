@@ -60,7 +60,7 @@ const spark = world.acquire('spark', { life: 0.5 })
    ```
 
 4. **Leave the blueprint alone.** It carries the same components as its copies, so your System sees it on frame one. Add `excluded: [PoolComponent]` to the query.
-5. **Set the pose on the component, not the mesh.** `acquire` places it at `x, y, z`. For a turn, set `MeshPrimitive.rotation` right after. `MeshPrimitiveSystem` writes both to the mesh later in that frame. If you call `setMeshPosition` too, two Systems write one mesh.
+5. **Set the pose on the component, not the mesh.** `acquire` places it at `x, y, z`. For a turn, set `MeshPrimitive.rotation` right after. `MeshPrimitiveSystem` writes both to the mesh the next time it runs. Its priority is 0, so give the System that calls `acquire` a positive one. If it runs after `MeshPrimitiveSystem`, the thing shows up one frame late. If you call `setMeshPosition` too, two Systems write one mesh.
 6. **Skip your own mesh write on the first frame.** See below.
 7. **`world.removeAllEntities()` really destroys pooled entities.** `removeEntity` only parks them.
 8. **Ids come back.** `bullet-3` may be a new bullet. When you store something by id, starting again must be safe.
@@ -70,23 +70,30 @@ const spark = world.acquire('spark', { life: 0.5 })
 A System that moves its mesh every frame must not do so on the frame an entity comes out of the pool:
 
 ```ts
-private newborns = new Set<string>()
+private parked = new Set<string>()
+private justBack = new Set<string>()
+
+protected onEntityRemoved(entity: Entity): void {
+  if (!entity.active) this.parked.add(entity.id)
+}
 
 protected onEntityAdded(entity: Entity): void {
-  // Only a re-used slot has a mesh already. A fresh entity gets no restore.
-  if (entity.get(MeshPrimitiveComponent)?.isCreated) this.newborns.add(entity.id)
+  // Only an entity that was parked gets its mesh placed for it.
+  if (this.parked.delete(entity.id)) this.justBack.add(entity.id)
 }
 
 protected onUpdate(dt: number): void {
   for (const entity of this.entities) {
     const mesh = entity.get(MeshPrimitiveComponent)!
     mesh.position[0] += this.speed * dt                 // always move the data
-    if (this.newborns.has(entity.id) || !mesh.handle) continue
+    if (this.justBack.has(entity.id) || !mesh.handle) continue
     this.world!.renderer!.setMeshPosition(mesh.handle, mesh.position[0], mesh.position[1], mesh.position[2])
   }
-  this.newborns.clear()
+  this.justBack.clear()
 }
 ```
+
+Do not use `isCreated` or `handle` to tell the two apart. An entity that was never in a pool often has its mesh by the time your `onEntityAdded` runs.
 
 Scale is not restored by anyone. `setMeshScale` is safe on any frame, and you must reset it yourself.
 
@@ -105,6 +112,6 @@ A mesh, a label, a sound or a light that belongs to a pooled entity must survive
 ## Four bugs that passed every other check
 
 - **`NaN` as "not set yet".** `Math.abs(next - NaN) > 0.01` is always false, so the first write never happens. Test it: `Number.isNaN(last) || Math.abs(next - last) > 0.01`.
-- **Skipping the first write on an entity that is not pooled.** Nothing restores a fresh entity, so its first change is lost. That is why the code above checks `isCreated`.
+- **Skipping the first write on an entity that is not pooled.** Nothing restores a fresh entity, so its first change is lost. That is why the code above asks whether the entity was parked.
 - **A zone that pays every frame.** "Is it inside?" is true again next frame. Remember who is inside, and act only when someone enters. Forget them when they leave or go out of play.
 - **Holding something that left play.** A dragged or selected entity can be parked while held. Let go in `onEntityRemoved`, and send your "ended" event from your next `onUpdate`. If not, the next entity to use that slot looks held.

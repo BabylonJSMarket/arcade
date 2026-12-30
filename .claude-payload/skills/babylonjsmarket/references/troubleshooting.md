@@ -19,7 +19,8 @@ Read the browser console first. Errors inside event listeners are caught and pri
 | `acquire` returns `null` | Wrong pool name, or before `pool.ready` |
 | Works in dev, broken in the release build | `static componentType` is missing on a component |
 | A new adapter plugin does nothing | Restart `npm run dev` |
-| Slider goes back on reload | Start it from `vizStore.getPanelData` |
+| Slider goes back on reload, or does not match the game | After `registerPanel`, set the component from `vizStore.getPanelData` |
+| A click never hits anything | `pickAtScreenPoint` is always `null` on Babylon Lite and in `arcade play`. See [renderer](renderer.md) |
 | It runs differently on a fast screen | Something is not multiplied by `dt` |
 | Jumps far after a hidden tab | One huge `dt`. Cap it |
 

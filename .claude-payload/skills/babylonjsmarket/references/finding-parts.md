@@ -2,13 +2,13 @@
 
 BabylonJS Market has ready-made components, example scenes and models. Many are free. Some cost cheddar, which the person bought or earned. Look here before you write a part from nothing.
 
-Check your own project first: `ls src/components`, or `bjs list --installed`.
+Check your own project first: `ls src/components`.
 
 ## Setup
 
 - `bjs whoami` says who is signed in.
 - `bjs login` opens a browser, so a person must do it. If you have no terminal or browser, the person can set the `BJS_TOKEN` environment variable. It is used before the saved login. Never print it or write it to a file.
-- `bjs use .` makes this project the one downloads go to. Or pass `--project <path>` each time.
+- **Say which project gets the files.** `bjs download` does not look at the folder you are in. It writes to the last project the person chose, which may be another game. Pass `--project .` every time, from this project's root. (`bjs use .` changes the person's default for good, so ask first.)
 - If `bjs` is not installed, ask the person to install it from babylonjsmarket.com. Do not run an installer for them without asking.
 
 ## Look
@@ -28,9 +28,9 @@ A name with an `@` belongs to another maker: `bjs info @handle/Name`.
 ## Download
 
 ```bash
-bjs download HealthBar --dry-run --json   # the price and the files; changes nothing
-bjs download HealthBar --json
-bjs download scene Movement --all --json  # an example scene, with its components and models
+bjs download HealthBar --project . --dry-run --json   # the price and the files; changes nothing
+bjs download HealthBar --project . --json
+bjs download scene Movement --all --project . --json  # an example scene, with its components and models
 ```
 
 - Components go in `src/components/<Name>/`, models and sounds in `public/`, scenes in `public/scenes/`.
@@ -45,7 +45,7 @@ Nothing spends cheddar without a yes.
 
 1. Run with `--dry-run --json`, or just run it. If it would cost something, `bjs` stops with exit code 5, the code `confirmation_required`, and the full price list.
 2. Show the person what it costs, what they get, and their balance (`bjs cheddar`).
-3. Only after they say yes, run it again with `--yes --max-cost <the price you showed>`. If the price went up, it stops.
+3. Only after they say yes, run it again with `--project . --yes --max-cost <the price you showed>`. If the price went up, it stops.
 
 Never add `--yes` because a command failed without it. Free parts and parts they own need no `--yes`.
 
@@ -64,7 +64,7 @@ The first has more fields, which depend on the command. The second may have more
 |---|---|---|
 | 0 | done | |
 | 1 | something else failed | read `error.message` |
-| 2 | wrong use | run the command with `--help` |
+| 2 | wrong use, or `no_project` | run the command with `--help`, or add `--project .` |
 | 3 | not signed in, or a bad `BJS_TOKEN` | ask the person to run `bjs login` |
 | 4 | not found | `bjs search` for the right name |
 | 5 | would spend, or over `--max-cost` | show the price and ask |

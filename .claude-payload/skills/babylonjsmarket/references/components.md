@@ -31,7 +31,13 @@ The folder name, the file name and the name in the scene are all the same word.
 
 Why it matters: `../Health/Health` carries the whole `HealthSystem`. Import it just to name `HealthComponent` and you drag that System along, and nobody can use your part without the other one. `../Health/Health.defs` and `../Health/Health.events` are light. Lint checks this (`prefer-sibling-defs-import`, `no-cross-component-event-import`), and fixes the first by itself.
 
-Older parts may put event names in `.defs.ts` and have no `.events.ts`. Import from whichever file defines the name.
+**No `.events.ts`?** Many older parts keep their event names in `.defs.ts`, and lint stops you importing them from there. The copy in `src/components/` is yours, so split it:
+
+1. Move the `...Events` constants, and nothing else, into a new `<Name>.events.ts` in that part's folder.
+2. In its `.defs.ts`, put `export { DashEvents, DashInputEvents } from './Dash.events'` (with its own names) where they were. The part's other files keep working.
+3. Import the names from `../<Name>/<Name>.events`.
+
+If the `.defs.ts` uses a constant itself, import it there too.
 
 ## Steps
 

@@ -5,7 +5,7 @@ The event bus matches plain strings. If one System sends `score.changed` and ano
 ## Before you use a name
 
 1. Search for the noun: `grep -rn "score\." src/components --include='*.events.ts' --include='*.defs.ts'`.
-2. Found it? Import the constant.
+2. Found it? Import the constant from the `.events.ts` file. If the part has only a `.defs.ts`, split it first: see [components](components.md).
 3. Not there? Search the market: `bjs search score`, then read the guide in `bjs info`. When you download a part that listens to another part, that other part's `.events.ts` comes with it for free. You do not have to buy the sender to use its names.
 4. Only then add a new name, in the `.events.ts` of the component that sends or hears it.
 
@@ -47,7 +47,8 @@ export const DashInputEvents = { START: 'dash.start' } as const
 | `pool.spawn` | your code | `{ pool, x, y, z, ...more }` |
 | `pool.release` | your code | `{ entityId }` |
 | `pool.ready` | Pool | `{ pool, size }` |
-| `pool.spawned`, `pool.acquired`, `pool.released`, `pool.exhausted` | Pool | |
+| `pool.acquired` | Pool, each time a blueprint pool gives one out | `{ pool, entityId, data }` |
+| `pool.spawned`, `pool.released` | Pool, only in answer to `pool.spawn` and `pool.release` | `{ pool, entityId }` |
 | `physics.setVelocity` | your code | `{ entityId, vx, vy, vz }` |
 | `physics.body.created`, `physics.body.disposed` | Physics | |
 | `physics.pause`, `physics.resume`, `physics.setGravity`, `physics.setRestitution` | your code | |
@@ -57,6 +58,8 @@ export const DashInputEvents = { START: 'dash.start' } as const
 | `playerInput.actionPressed`, `playerInput.actionReleased`, `playerInput.moveChanged` | PlayerInput | |
 | `world.entity.created`, `world.entity.removed` | World | |
 | `world.paused`, `world.resumed`, `world.timeScale` | World | |
+
+**`world.acquire` does not send `pool.spawned`, and `world.removeEntity` does not send `pool.released`.** So do not score a kill or play a sound on `pool.released`. Listen for what happened, such as `enemy.killed` or `health.died`. To clean up your own things when an entity is parked, use `onEntityRemoved`. A pool made in code with `world.registerPool` sends none of the pool events.
 
 ## Common wrong names
 

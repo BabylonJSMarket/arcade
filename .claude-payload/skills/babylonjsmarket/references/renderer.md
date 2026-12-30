@@ -1,6 +1,12 @@
 # The renderer: meshes, cameras, pointers
 
-Game code never imports `@babylonjs/*` or `three`. It calls `this.world.renderer`, which is a `RendererAdapter`. The same component then runs on BabylonJS, Babylon Lite, three.js, and the mock used in tests. Lint fails on an engine import in a component or System.
+Game code never imports `@babylonjs/*` or `three`. It calls `this.world.renderer`, which is a `RendererAdapter`. The same component then runs on BabylonJS, Babylon Lite, three.js, and the mock used in tests.
+
+Do not count on lint to catch an engine import. It checks `.core.ts`, `.viz.tsx` and `.panel.tsx` files, but may say nothing about `<Name>.ts` or `<Name>.defs.ts` in `src/components/`. Look for yourself. This should print nothing:
+
+```bash
+grep -rnE "from ['\"](@babylonjs/|three)" src/components | grep -v /adapter/
+```
 
 The full list of methods is in `node_modules/@babylonjsmarket/ecs/dist/Renderer/types.d.ts`. This page is a map of it, plus what the types do not say.
 
@@ -24,6 +30,19 @@ The full list of methods is in `node_modules/@babylonjsmarket/ecs/dist/Renderer/
 Most of these already have a component: MeshPrimitive, Mesh, the lights, ArcCamera, Physics, Sound, GlowLayer. Use the component. Call the renderer yourself only for what your own System adds.
 
 Not real, though often written: `getActiveCamera`, `physicsResizeBoxBody`, `replaceMeshGeometry`. To resize a physics box, use the Physics plugin's `resizeBoxBody` (see [physics](physics.md)). To change a shape, use `setMeshGeometry`.
+
+## What Babylon Lite leaves out
+
+These exist there and give no error, but do not do the job:
+
+| Method | On Babylon Lite |
+|---|---|
+| `pickAtScreenPoint` | always `null`, so a click never hits. See "Pointers" for what to use |
+| `worldToScreen` | always `false` with an ArcCamera. It works with a perspective camera |
+| `createSkybox`, `setMeshBillboardMode`, `setMeshSkin` | nothing happens |
+| `createSound`, `playSound` | silent |
+
+`src/main.ts` shows which engine a project uses.
 
 ## Meshes
 
@@ -65,6 +84,8 @@ If you build a camera orientation by hand: with no rotation it looks along +Z wi
   const hit = renderer.pickAtScreenPoint(event.clientX - box.left, event.clientY - box.top)
   ```
 
+  On Babylon Lite this is always `null`. There, and in any part meant for every engine, get a ray from `screenToWorldPoint` (next) and find the entity it passes closest to. For things with a Physics body, `raycast` from the near point to a far one does it: see [physics](physics.md).
+
 - **`screenToWorldPoint(camera, nx, ny, distance, out)`** wants 0 to 1 across the canvas, from the top left. `distance` runs along the ray from the near plane, so one fixed distance gives a curved surface, not a flat one. To find a spot on the ground, get two points and cross the plane yourself:
 
   ```ts
@@ -80,10 +101,12 @@ If you build a camera orientation by hand: with no rotation it looks along +Z wi
 
 ## Races
 
-In development the World watches every renderer call. When two Systems call the same method on the same mesh in one frame, the console prints:
+In development the World watches renderer calls whose names start with `set`, `update`, `attach`, `detach`, `dispose`, `replace` or `nudge`. When two Systems make the same one on the same mesh in one frame, the console prints:
 
 ```
 [ArcadeECS race] Adapter race in frame: "setMeshPosition" on handle "Hero" was called by multiple systems [...]
 ```
 
-That is a real bug, seen as flicker. Pick one System to own that property. `<external>` in the list means the call came from outside any System, such as a DOM handler. Calls made by adapter plugins are not watched.
+That is a real bug, seen as flicker. Pick one System to own that property. `<external>` in the list means the call came from outside any System, such as a DOM handler.
+
+No warning does not prove there is no race. Calls such as `physicsSetBodyVelocity` and `playAnimation` are not watched, and neither are calls made by adapter plugins.

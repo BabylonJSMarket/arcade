@@ -130,7 +130,7 @@ world.timeScale = 1      // normal
 ## 5. System
 
 ```ts
-import { System, type EventBus, type Entity } from '@babylonjsmarket/ecs'
+import { System, type EventBus } from '@babylonjsmarket/ecs'
 
 export class HealthSystem extends System {
   protected query = { required: [HealthComponent] }
@@ -178,14 +178,16 @@ protected query = {
 }
 ```
 
-- Entities join and leave by themselves when components, tags or `active` change.
+- Entities join and leave by themselves when components, tags or `active` change. The one exception is `entity.clearTags()`: it tells nobody, so the entity stays in every System that matched its tags. Use `removeTag` for each tag.
 - An empty query matches every entity. You almost never want that.
 - Let the query do the filtering. An `if` inside the loop that asks what kind of thing this is should be a component or a tag.
 - Set it as a class field, not in the constructor.
 
 ## 7. The order of a frame
 
-Higher `priority` runs first. The default is 0. In the free components, `PoolSystem` is 900 and `MeshPrimitiveSystem` is 0, so a System with a positive priority can change a component and the mesh catches up in the same frame.
+Higher `priority` runs first. The default is 0. In the free components, `PoolSystem` is 900 and `MeshPrimitiveSystem` is 0.
+
+Priority does not make a mesh follow its component. `MeshPrimitiveSystem` copies `position` and `rotation` to the mesh only when it makes the mesh and when the entity comes out of a pool. On every other frame your System calls `setMeshPosition` itself. See [renderer](renderer.md). A System that takes things from a pool should have a positive priority. Then the mesh is placed in that same frame.
 
 Events cut across this order. `emit` runs its listeners right there, even in the middle of another System's loop. Do not change a list that the sender is still walking through. Record the event and act in your own `onUpdate`.
 

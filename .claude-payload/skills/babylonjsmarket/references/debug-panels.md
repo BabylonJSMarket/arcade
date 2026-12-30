@@ -32,35 +32,38 @@ The panel body is Solid JSX.
 
 ```tsx
 // src/components/Foo/Foo.viz.tsx
-import { Component, System, type Entity, type EventBus } from '@babylonjsmarket/ecs'
+import { Component, System, type EventBus } from '@babylonjsmarket/ecs'
 import { vizStore, Slider } from '@babylonjsmarket/arcade/viz'
 import { createSignal } from 'solid-js'
 import { FooComponent } from './Foo.defs'
 
 const PANEL_ID = 'foo-debugger'
 
-interface FooDebuggerInput { visible?: boolean; activationKey?: string }
+type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+interface FooDebuggerInput { visible?: boolean; activationKey?: string; position?: Corner }
 
 export class FooDebuggerComponent extends Component {
   static componentType = 'FooDebugger'
   visible: boolean
   activationKey: string
+  position: Corner
   constructor(data: FooDebuggerInput = {}) {
     super()
     this.visible = data.visible ?? false
     this.activationKey = data.activationKey ?? ''
+    this.position = data.position ?? 'top-right'
   }
   serialize(): FooDebuggerInput {
-    return { visible: this.visible, activationKey: this.activationKey }
+    return { visible: this.visible, activationKey: this.activationKey, position: this.position }
   }
 }
 
 function FooPanel(props: { foo: FooComponent }) {
-  const [speed, setSpeed] = createSignal(vizStore.getPanelData<number>(PANEL_ID, 'speed', props.foo.speed))
+  const [speed, setSpeed] = createSignal(props.foo.speed)
   const change = (value: number) => {
     setSpeed(value)
     props.foo.speed = value
-    vizStore.setPanelData(PANEL_ID, 'speed', value)   // survives a reload
+    vizStore.setPanelData(PANEL_ID, 'speed', value)   // saved for the next reload
   }
   return <Slider label="Speed" value={speed()} min={0} max={50} step={1} onChange={change} />
 }
@@ -82,11 +85,13 @@ export class FooDebuggerSystem extends System {
     vizStore.registerPanel({
       id: PANEL_ID,
       title: 'Foo',
-      position: 'top-right',
+      position: settings.position,
       visible: settings.visible,
       activationKey: settings.activationKey,
       content: () => <FooPanel foo={foo} />,
     })
+    // Put the saved value back into the game, even if the panel is never opened.
+    foo.speed = vizStore.getPanelData<number>(PANEL_ID, 'speed', foo.speed)
     this.registered = true
   }
 
@@ -101,7 +106,7 @@ export class FooDebuggerSystem extends System {
 
 - **Register once.** A panel often needs something that is not there yet, such as a player or a camera. Try each frame until it works, then stop. Registering every frame moves the panel and doubles its listeners.
 - **Pass `activationKey` to `registerPanel`.** The panel layer listens for the key. You do not add a `keydown` handler.
-- **Start sliders from `getPanelData`.** `createSignal(sceneDefault)` forgets the person's tuning on every reload.
+- **Put saved values back into the component.** Right after `registerPanel`, read each one with `getPanelData` and set it on the component. If only the slider reads it, the slider says 40 while the game runs at the scene's 10. `getPanelData` knows nothing before `registerPanel`.
 - **Take the panel out in `onShutdown`.**
 - **Keep engine code out of panels.** Send an event or set a field on the component.
 

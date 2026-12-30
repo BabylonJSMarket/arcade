@@ -50,7 +50,7 @@ Exit codes: 0 clean, 1 errors or missing components, 2 wrong use.
 - An event you expected is missing? Then its sender never ran, or the name is wrong.
 - A `[ArcadeECS race]` warning? Two Systems fight over one mesh. See [renderer](renderer.md).
 
-**What it cannot show.** The stand-in has no physics engine, so a dynamic body does not fall, bounce or hit. It does not run adapter plugins, so effects do not appear. Use `--shot` for both.
+**What it cannot show.** The stand-in has no physics engine, so a dynamic body does not fall, bounce or hit. It does not run adapter plugins, so effects do not appear. Use `--shot` for both. It also cannot tell what is under the mouse: `pickAtScreenPoint` always gives `null`, and `screenToWorldPoint` ignores where you clicked. Check aiming and picking with `--shot`.
 
 ## A picture
 
@@ -88,7 +88,7 @@ describe('level 1', () => {
 |---|---|
 | `step(seconds)` | runs game time |
 | `hold(code, seconds)`, `press(code)`, `click(x, y)` | input |
-| `project(x, y, z)` | where a world point lands on the canvas, for `click` |
+| `project(x, y, z)` | where a world point lands on the canvas, for `click`. `null` when it is out of view, and always with an ArcCamera |
 | `system(name)` | a running System by class name |
 | `missing`, `errors`, `warnings` | what went wrong |
 | `dispose()` | cleans up. Always call it |

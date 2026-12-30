@@ -51,7 +51,7 @@ Inside `src/components/<Name>/`:
 | `adapter/` | the only place that may import an engine (optional) |
 | `<Name>.test.ts` | tests |
 
-Import another component's class from `../Other/Other.defs` and its event names from `../Other/Other.events`. Do not import them from `../Other/Other`: that file brings its System along.
+Import another component's class from `../Other/Other.defs` and its event names from `../Other/Other.events`. Do not import them from `../Other/Other`: that file brings its System along. No `.events.ts` there? Move its event names into a new one, and re-export them from its `.defs.ts`.
 
 The files in `src/components/` belong to this project. You may edit them. They are not exported by `@babylonjsmarket/arcade`.
 
@@ -156,9 +156,11 @@ Look before you build. First `src/components/`, then the market with the `bjs` t
 ```
 bjs search health bar --json
 bjs info HealthBar --json
-bjs download HealthBar --dry-run --json
-bjs download HealthBar --json
+bjs download HealthBar --project . --dry-run --json
+bjs download HealthBar --project . --json
 ```
+
+Always pass `--project .`. Without it the files go to the last project used with `bjs`, which may be another game.
 
 Some parts cost cheddar, which the person paid for. Exit code 5 means "this would spend cheddar". Show the person the price and ask. Add `--yes` only after they agree. If `bjs` is missing or not signed in, ask the person to set it up.
 
