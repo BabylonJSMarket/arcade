@@ -21,6 +21,7 @@ You get:
 | `src/registry.ts` | Maps each folder in `src/components/` to a lazy import. You rarely edit it. |
 | `src/main.ts` | Boots the renderer, installs each component's engine plugin, loads the scene. |
 | `src/scenes/` | Your scenes, as TS modules listed in `src/scenes/index.ts`. |
+| `AGENTS.md` | What AI coding tools read first. The longer guides are in `.claude/skills/` and `.agents/skills/`. |
 
 Pick a single game with `--kind game`, or the default multigame arcade room. Pick an engine with `--renderer babylon | babylon-lite | three`.
 
@@ -130,6 +131,20 @@ export class SpinSystem extends System {
 ```
 
 The registry finds it by folder name, so `"Spin": { "speed": 2 }` works in a scene right away. Outside a scaffold, pass it yourself: `componentRegistry: { Spin: () => import('./Spin') }`, or later with `game.addComponentResolver('Spin', …)`.
+
+## Play it with nobody watching
+
+```bash
+npx arcade play --do "wait 1; hold KeyD 1.5; press Space" --json
+```
+
+This runs the default scene in Node, with no browser. It reports missing components, errors with their file and line, how often each event was sent, and where every entity ended up. Name a scene to play another one. Exit 0 is clean, 1 means something broke, 2 means wrong use.
+
+`--shot shot.png` plays the same steps in the Chrome on your machine and saves a picture. Use it for looks and for physics: without it nothing is drawn and bodies do not fall.
+
+In a test, use the same harness: `const game = await bootGame(scene)` from `@babylonjsmarket/arcade/testing`, then `game.step(1)`, `game.hold('KeyD', 1.5)`, `game.entities()`, and `game.dispose()` at the end.
+
+A project made with arcade 0.13.1 or older needs `npm install -D jsdom` first. Run `npx arcade agents` there too, to add `AGENTS.md` and the skill for AI tools.
 
 ## Event names
 

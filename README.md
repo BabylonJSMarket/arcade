@@ -12,7 +12,8 @@ Arcade ships no components of its own (since 0.13.0). The free core set — mesh
 | `mountControlsHud`, `hintsFromSceneTitle` | The small key-hint box players see. Plain DOM, safe in a production build. |
 | Event names | `KeyboardInputEvents`, `MouseInputEvents`, `BulletEvents`, `SkeletonAnimatorEvents`, `SkeletonAnimatorInputEvents`. Names no single component owns. Every other component keeps its names in its own `<Name>.events.ts`. |
 | `@babylonjsmarket/arcade/viz` | `mountArcadeViz` (Entities panel, EventBus debugger, FPS counter) for dev builds. |
-| `arcade` CLI | Scaffolds a project (`npm create @babylonjsmarket/arcade`) and fills in core components (`npx arcade core`). |
+| `@babylonjsmarket/arcade/testing` | `bootGame(scene)` plays a scene in a test, with no browser. |
+| `arcade` CLI | Scaffolds a project (`npm create @babylonjsmarket/arcade`), fills in core components (`npx arcade core`), plays a scene and reports (`npx arcade play`), and adds the files AI tools read (`npx arcade agents`). |
 
 ## Start a project
 
@@ -32,6 +33,32 @@ npx arcade core
 ```
 
 It fills in missing files and never overwrites one you changed. For a marketplace component, use the member CLI: `bjs download <Name>`.
+
+## Play it with nobody watching
+
+```bash
+npx arcade play --do "wait 1; hold KeyD 1.5; press Space" --json
+npx arcade play --shot shot.png
+```
+
+The first line runs the default scene in Node, with no browser, and prints errors, missing components, events and where everything ended up. The second plays it in the Chrome on your machine and saves a picture. Exit 0 is clean, 1 means something broke, 2 means wrong use.
+
+Without `--shot` nothing is drawn and there is no physics engine. An older project needs `npm install -D jsdom` first. See [Play and test](./docs/sections/05-play-and-test.md) for every step and field.
+
+The same harness works in a test:
+
+```ts
+import { bootGame } from '@babylonjsmarket/arcade/testing';
+
+const game = await bootGame(SCENES[DEFAULT_SCENE]);
+game.hold('KeyD', 1.5);
+expect(game.errors).toEqual([]);
+game.dispose();
+```
+
+## Files for AI tools
+
+A new project has `AGENTS.md` and the `babylonjsmarket` skill in `.claude/skills/` and `.agents/skills/`. Run `npx arcade agents` to add or refresh them in an older project. It leaves files you changed alone; `--overwrite` replaces them.
 
 ## Run a scene by hand
 

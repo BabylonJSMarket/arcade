@@ -30,6 +30,13 @@ npx arcade core            # inside the project
 
 Writes only missing files, never overwrites one you changed. Add a marketplace component with `bjs download <Name>`.
 
+## Check that it runs
+
+```bash
+npx arcade play                  # plays the default scene, no browser
+npx arcade play --shot shot.png  # plays it in Chrome and saves a picture
+```
+
 ## Install by hand
 
 ```bash
@@ -60,3 +67,4 @@ A scaffold's `src/registry.ts` builds that map for you with `import.meta.glob`.
 
 - **[Scene JSON Format](./scene-json)** — what `level1.json` looks like
 - **[ArcadeGame walkthrough](./arcade-game)** — what the loader does
+- **[Play and test](./play-and-test)** — run a scene and read what happened
