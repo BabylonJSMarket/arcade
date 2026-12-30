@@ -216,6 +216,23 @@ describe('playInChrome', () => {
     expect((await playInChrome({ ...run, startTimeout: 300 })).errors).toHaveLength(1);
   });
 
+  it('does not wait for a worker script or a data address, which Chrome never reports as loaded', async () => {
+    plan({ events: [
+      ['Network.requestWillBeSent', { requestId: 'w', type: 'Script', request: { url: 'blob:http://h/54634ecc' } }],
+      ['Network.requestWillBeSent', { requestId: 'v', type: 'Script', request: { url: 'http://h/src/plan.worker.ts?worker_file&type=module' } }],
+      ['Network.requestWillBeSent', { requestId: 'd', request: { url: 'data:image/png;base64,AA' } }],
+    ] });
+    const t = Date.now();
+    expect((await playInChrome(run)).warnings).toEqual([]);
+    expect(Date.now() - t).toBeLessThan(5000);
+  });
+
+  it('goes on when a file is stuck, and says which', async () => {
+    plan({ events: [['Network.requestWillBeSent', { requestId: 'x', request: { url: 'http://h/slow.glb' } }]] });
+    const r = await playInChrome({ ...run, stallTimeout: 700 });
+    expect(r.warnings).toEqual(['Still loading when the steps began: http://h/slow.glb']);
+  });
+
   it('does not wait for a game whose code will not load', async () => {
     plan({ neverStarts: true, game: null, events: [
       ['Network.responseReceived', { type: 'Script', response: { url: 'http://h/src/main.ts', mimeType: '', status: 500 } }],

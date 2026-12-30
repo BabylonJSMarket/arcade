@@ -119,6 +119,8 @@ export interface ChromeRun {
   height?: number;
   /** How long the game may take to start, in ms. */
   startTimeout?: number;
+  /** How long a file may load without a sign of life before the steps begin anyway, in ms. */
+  stallTimeout?: number;
   /** How long one request to Chrome may take, in ms. */
   answerTimeout?: number;
 }
@@ -140,6 +142,8 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const TAP_MS = 60;
 const QUIET_MS = 600;
+/** A file that has sent nothing for this long is stuck, or a stream. */
+const STALL_MS = 10_000;
 
 /**
  * Runs in the page, before the page's own code: remembers the first game made,
@@ -281,7 +285,7 @@ async function drive(tools: Devtools, run: ChromeRun & { width: number; height: 
   let page = 0; // goes up each time the page loads
   let crashed = false; // an uncaught error, or a file that would not load, since the page loaded
   let busyAt = Date.now();
-  const loading = new Set<string>();
+  const loading = new Map<string, string>(); // request id to address
 
   tools.onEvent = (method, p) => {
     if (method === "Page.frameNavigated" && !p.frame.parentId) {
@@ -312,7 +316,11 @@ async function drive(tools: Devtools, run: ChromeRun & { width: number; height: 
         warnings.push(`File not found: ${decodeURIComponent(pathname)}`);
       }
     } else if (method === "Network.requestWillBeSent") {
-      loading.add(p.requestId);
+      const url = String(p.request?.url ?? "");
+      // Chrome tells the worker, not the page, when a worker's script has loaded.
+      // Babylon's model decoder is a blob; Vite marks the others `worker_file`.
+      if (/^(blob|data):|[?&]worker_file\b/.test(url)) return;
+      loading.set(p.requestId, url);
       busyAt = Date.now();
     } else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
       loading.delete(p.requestId);
@@ -338,10 +346,15 @@ async function drive(tools: Devtools, run: ChromeRun & { width: number; height: 
     const giveUp = Date.now() + (run.startTimeout ?? 90_000);
     for (;;) {
       await sleep(50);
-      const quiet = loading.size === 0 && Date.now() - busyAt > QUIET_MS;
+      const idle = Date.now() - busyAt;
+      const stalled = loading.size > 0 && idle > (run.stallTimeout ?? STALL_MS);
+      const quiet = stalled || (loading.size === 0 && idle > QUIET_MS);
       // The page may be between two loads; that just means "not yet".
       const running = await evaluate("!!globalThis.__ARCADE_PLAY__?.running").catch(() => false);
-      if (running && quiet) return true;
+      if (running && quiet) {
+        if (stalled) warnings.push(`Still loading when the steps began: ${[...loading.values()].join(", ")}`);
+        return true;
+      }
       if (crashed && !running && quiet) return false;
       // Something keeps loading (a stream). The game is up, so go on.
       if (Date.now() > giveUp) return running;
