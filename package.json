@@ -21,6 +21,10 @@
       "types": "./src/viz.ts",
       "import": "./src/viz.ts"
     },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
+    },
     "./cli": "./dist/cli/index.js",
     "./package.json": "./package.json"
   },
@@ -63,10 +67,14 @@
   "peerDependencies": {
     "@babylonjs/core": "*",
     "@babylonjsmarket/viz": "*",
+    "jsdom": "*",
     "solid-js": "^1.8.0"
   },
   "peerDependenciesMeta": {
     "@babylonjs/core": {
+      "optional": true
+    },
+    "jsdom": {
       "optional": true
     },
     "solid-js": {

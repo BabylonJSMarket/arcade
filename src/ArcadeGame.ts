@@ -35,6 +35,18 @@ export interface ArcadeGameOptions {
 }
 
 /**
+ * How `arcade play --shot` reaches the game inside a real browser: it puts an
+ * object with these callbacks on `globalThis.__ARCADE_PLAY__` before the page's
+ * own code runs. Nothing is set, and nothing is exposed, in a normal page.
+ */
+export interface ArcadePlayHook {
+  created?(game: ArcadeGame): void;
+  started?(game: ArcadeGame): void;
+}
+const playHook = (): ArcadePlayHook | undefined =>
+  (globalThis as { __ARCADE_PLAY__?: ArcadePlayHook }).__ARCADE_PLAY__;
+
+/**
  * High-level convenience class for arcade-style games.
  *
  * Wraps `World` + `EventBus` + `SceneLoader` from @babylonjsmarket/ecs and
@@ -87,6 +99,7 @@ export class ArcadeGame {
       renderer,
     });
     this.resolvers = { ...(options.componentRegistry ?? {}) };
+    playHook()?.created?.(this);
   }
 
   async init(canvas: HTMLCanvasElement, opts?: RendererInitOptions): Promise<void> {
@@ -180,6 +193,7 @@ export class ArcadeGame {
     if (this.running) return;
     this.running = true;
     this.renderer.startLoop((dt) => this.world.update(dt));
+    playHook()?.started?.(this);
   }
 
   stop(): void {
