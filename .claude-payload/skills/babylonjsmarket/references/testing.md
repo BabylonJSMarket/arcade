@@ -43,6 +43,8 @@ Keys use browser code names: `KeyD`, `ArrowLeft`, `Space`, `Digit1`.
 
 Exit codes: 0 clean, 1 errors or missing components, 2 wrong use.
 
+`setTimeout`, `setInterval` and `Date.now` run on game time here. A timer set for 3 seconds needs `wait 3` or more to fire.
+
 **Read it with a question in mind.** `ok: true` only says nothing crashed.
 
 - Held `KeyD`? The player's `position` should have changed. Run once with the key and once without, and compare.
@@ -58,7 +60,7 @@ Exit codes: 0 clean, 1 errors or missing components, 2 wrong use.
 npx arcade play --do "wait 2; hold KeyW 1" --shot shot.png
 ```
 
-This runs the same steps in the Chrome on this machine and saves a picture. Then open the picture and look. Ask: is the thing I made on screen, the right size, the right way up, lit, and not covered? Exit 1 with a message means Chrome was not found. In that case say you could not check how it looks.
+This runs the same steps in the Chrome on this machine and saves a picture. Then open the picture and look. Ask: is the thing I made on screen, the right size, the right way up, lit, and not covered? The report then comes from that Chrome run too, with real physics, so check `entities` as well as the picture. Exit 1 with a message means Chrome was not found. In that case say you could not check how it looks.
 
 ## Your own tests: `bootGame`
 
@@ -93,6 +95,8 @@ describe('level 1', () => {
 | `missing`, `errors`, `warnings` | what went wrong |
 | `dispose()` | cleans up. Always call it |
 
+To run `setTimeout` on game time in a test, pass `{ gameTimers: true }` as the second argument.
+
 A new project has one example test to copy. If a type here differs from the installed `@babylonjsmarket/arcade/testing`, follow the installed one.
 
 ## Testing one component
@@ -114,7 +118,7 @@ world.update(1 / 60)
 - Try uneven frame times, such as 1/30 and 1/144. The result should match.
 - **Fake plugins only.** The mock says its `kind` is `'babylon'`, so a real `register...Extension` would load BabylonJS and crash. Give it a stand-in: `renderer.registerExtension(NAME, fake)`.
 - Make a new World and a new bus for each test.
-- A test that needs `document` needs `jsdom`, which a new project does not install.
+- A test that needs `document` can use `jsdom`, which a new project installs. `bootGame` starts its own page.
 
 ## Contract tests
 
