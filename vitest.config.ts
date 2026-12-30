@@ -6,6 +6,9 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
+    // play.test.ts runs real Vite servers; in worker THREADS their esbuild
+    // keeps vitest from exiting. (forks is also vitest 2's default.)
+    pool: 'forks',
     include: ['src/**/*.test.{ts,tsx}'],
     coverage: {
       provider: 'v8',

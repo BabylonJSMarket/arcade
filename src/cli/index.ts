@@ -5,7 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mri from "mri";
 import * as prompts from "@clack/prompts";
+import { agentFilesText, CLAUDE_MD_NOTE, writeAgentFiles } from "./agents.js";
 import { coreApiUrl, installCore, type InstallCoreResult } from "./core.js";
+import { runPlay } from "./play.js";
 
 
 // Templates live as real .ts files under packages/arcade/templates/. We
@@ -224,6 +226,15 @@ Also:
   arcade core [DIRECTORY]    download the core components into an existing
                              project's src/components (fills in missing files,
                              never overwrites). Same --core-from option.
+  arcade play [SCENE]        run a scene with no browser and report errors,
+                             missing components, events and where things ended
+                             up. --do "hold KeyD 1" plays it, --shot a.png
+                             takes a picture in Chrome, --json is for scripts
+                             and AI tools. See: arcade play --help
+  arcade agents [DIRECTORY]  add or refresh the files that teach AI tools this
+                             project (AGENTS.md and the babylonjsmarket skill).
+                             Files you changed are left alone; --overwrite
+                             replaces them too.
 
 Run inside an existing arcade, this ADDS A GAME to it rather than scaffolding a
 new project: a scene JSON under public/games/<name>/, a code seam under
@@ -570,6 +581,7 @@ async function init() {
       preview: "vite preview",
       test: "vitest run",
       lint: "eslint src",
+      play: "arcade play",
     },
     dependencies: {
       "@babylonjsmarket/ecs": range(ECS_VERSION),
@@ -588,6 +600,9 @@ async function init() {
       typescript: "~6.0.3",
       vite: "^8.3.0",
       vitest: "^4.1.11",
+      // The page `arcade play` and bootGame run a game in. 27.x still takes the
+      // same Nodes vite 8 does; jsdom 31 warns EBADENGINE below Node 22.22.
+      jsdom: "^27.4.0",
       "vite-plugin-solid": "^2.11.14",
       "solid-js": "^1.9.0",
       eslint: "^10.0.0",
@@ -611,9 +626,9 @@ async function init() {
   //
   // test: the @babylonjsmarket packages are inlined because their dist uses
   // extensionless relative imports (`./ArcadeGame`), which Node's own ESM
-  // loader can't resolve. `environment: 'node'` is required: without it
-  // vite-plugin-solid defaults vitest to jsdom, which the scaffold does not
-  // install, and `npm test` exits 1 with "MISSING DEPENDENCY jsdom".
+  // loader can't resolve. `environment: 'node'` stops vite-plugin-solid from
+  // starting a jsdom page for every test file; bootGame starts its own when a
+  // test plays a scene.
   //
   // Rapier (WASM) and Babylon Lite (WebGPU shader assets) get the same
   // dedupe + optimize-exclude treatment as havok. (Three itself is CDN-loaded
@@ -1006,6 +1021,7 @@ ${readmeSceneMapRow}
 | \`src/components/\` | Every component the scenes use — the core set, plus anything you download or write |
 | \`src/registry.ts\` | Registers every folder in \`src/components/\` by name |
 | \`src/main.ts\` | Boot: ${rc.adapter} → ArcadeGame → loadScene → start |
+| \`AGENTS.md\` | What AI coding tools read first. The longer guides are in \`.claude/skills/\` and \`.agents/skills/\` |
 
 ## Getting Started
 
@@ -1013,6 +1029,7 @@ ${readmeSceneMapRow}
 npm install
 npm run dev      # http://localhost:3000
 npm test         # runs src/scenes/scenes.test.ts (no browser needed)
+npm run play     # plays the default scene with no browser and reports
 npm run build    # type-check, then bundle the game into dist/
 npm run preview  # serve dist/ at http://localhost:4173
 \`\`\`
@@ -1042,15 +1059,13 @@ registered automatically.
 `,
   );
 
-  // Drop the babylonjsmarket Claude skill so Claude Code auto-discovers it in
-  // this project (no plugin install needed).
+  // AGENTS.md and the babylonjsmarket skill, for whichever AI tool opens the
+  // project. No CLAUDE.md: without one, Claude Code reads AGENTS.md itself.
   if (fs.existsSync(SKILL_PAYLOAD_DIR)) {
-    fs.cpSync(
-      SKILL_PAYLOAD_DIR,
-      path.join(root, ".claude", "skills", "babylonjsmarket"),
-      { recursive: true },
-    );
-    prompts.log.step("Added .claude/skills/babylonjsmarket (Claude Code skill)");
+    const files = writeAgentFiles(root, SKILL_PAYLOAD_DIR);
+    prompts.log.step("Added AGENTS.md and the babylonjsmarket skill (for AI coding tools)");
+    if (files.kept.length) prompts.log.info(`Left your own ${files.kept.join(", ")} alone.`);
+    if (files.claudeMdNeedsImport) prompts.log.info(CLAUDE_MD_NOTE);
   }
 
   let doneMessage = "Done. Now run:\n";
@@ -1153,7 +1168,28 @@ async function core(): Promise<void> {
   if (r.missing.length) prompts.log.warn(`Not in the core set, skipped: ${r.missing.join(", ")}`);
 }
 
+/** `arcade agents [dir]` — add or refresh the AI files in a project. */
+function agents(): void {
+  const dir = argv._[1] ? path.resolve(cwd, String(argv._[1])) : cwd;
+  if (!fs.existsSync(path.join(dir, "package.json"))) {
+    prompts.log.error(`No package.json in ${dir} — run this inside a project.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(agentFilesText(writeAgentFiles(dir, SKILL_PAYLOAD_DIR, { overwrite: argv.overwrite })));
+}
+
 async function main() {
+  if (rawArgs[0] === "play") {
+    const code = await runPlay(rawArgs.slice(1));
+    // The game may have left timers running. Let stdout drain, then leave.
+    process.stdout.write("", () => process.exit(code));
+    return;
+  }
+  if (rawArgs[0] === "agents" && !argv.help) {
+    agents();
+    return;
+  }
   if (rawArgs[0] === "core") {
     await core();
     return;

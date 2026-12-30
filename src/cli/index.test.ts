@@ -171,13 +171,15 @@ describe("arcade CLI", () => {
       expect(pkg.scripts.test).toBe("vitest run");
       expect(pkg.devDependencies.vitest).toMatch(/^\^4\./);
       const testTs = fs.readFileSync(path.join(root, "src", "scenes", "scenes.test.ts"), "utf-8");
-      // Loads the default scene against the mock renderer: no GPU, no canvas.
-      expect(testTs).toContain("import { MockRendererAdapter } from '@babylonjsmarket/ecs'");
+      // Plays the default scene on the headless harness: no GPU, no browser.
+      expect(testTs).toContain("import { bootGame } from '@babylonjsmarket/arcade/testing'");
       expect(testTs).toContain("import { SCENES, DEFAULT_SCENE } from './index'");
-      expect(testTs).toContain("import { REGISTRY } from '../registry'");
-      expect(testTs).toContain("game.loadScene(scene)");
+      expect(testTs).toContain("game.dispose()");
+      // bootGame and `arcade play` run the game in jsdom.
+      expect(pkg.devDependencies.jsdom).toMatch(/^\^27\./);
+      expect(pkg.scripts.play).toBe("arcade play");
       // Vitest reads `@vitest-environment <name>` from ANY comment in the file,
-      // so a prose mention would silently switch this test to jsdom (not installed).
+      // so a prose mention would silently change where this test runs.
       expect(testTs).not.toContain("@vitest-environment");
     }, 60_000);
 
@@ -193,7 +195,7 @@ describe("arcade CLI", () => {
       // Vite 8 transforms with oxc; an `esbuild` key only earns a warning.
       expect(viteConfig).not.toMatch(/^\s*esbuild:/m);
       expect(viteConfig).toContain("build: { target: 'esnext' }");
-      // Tests run in Node (jsdom is not installed) and inline our packages,
+      // Tests run in Node (bootGame brings its own page) and inline our packages,
       // whose dist uses extensionless imports Node's ESM loader can't follow.
       expect(viteConfig).toContain("environment: 'node'");
       expect(viteConfig).toContain("inline: [/@babylonjsmarket\\//]");
@@ -595,6 +597,60 @@ describe("arcade CLI", () => {
       expect(code).not.toBe(0);
       expect(stdout + stderr).toContain("No package.json");
     }, 60_000);
+  });
+
+  describe("files for AI tools", () => {
+    const SKILLS = [".claude/skills/babylonjsmarket", ".agents/skills/babylonjsmarket"];
+
+    it.each(["arcade", "game", "demo"])("a new %s has AGENTS.md, both skill folders and no CLAUDE.md", async (kind) => {
+      const flags = kind === "demo" ? ["--demo"] : ["--kind", kind];
+      const { code } = await runCli(["d", "--no-core", "--overwrite", ...flags], tmpDir);
+      expect(code).toBe(0);
+      const root = path.join(tmpDir, "d");
+      const agents = fs.readFileSync(path.join(root, "AGENTS.md"));
+      expect(agents.length).toBeGreaterThan(500);
+      expect(agents.length).toBeLessThanOrEqual(8 * 1024);
+      for (const dir of SKILLS) {
+        expect(fs.existsSync(path.join(root, dir, "SKILL.md")), dir).toBe(true);
+        expect(fs.readdirSync(path.join(root, dir, "references")).length, dir).toBeGreaterThan(5);
+      }
+      expect(fs.existsSync(path.join(root, "CLAUDE.md"))).toBe(false);
+    }, 60_000);
+
+    it("`arcade agents` refreshes an older project and leaves edited files alone", async () => {
+      const root = path.join(tmpDir, "old");
+      fs.mkdirSync(root);
+      const missing = await runCli(["agents", "old"], tmpDir);
+      expect(missing.code).toBe(1);
+      fs.writeFileSync(path.join(root, "package.json"), "{}");
+      fs.writeFileSync(path.join(root, "CLAUDE.md"), "# Mine\n");
+
+      const first = await runCli(["agents", "old"], tmpDir);
+      expect(first.code).toBe(0);
+      expect(first.stdout).toContain("Added:");
+      expect(first.stdout).toContain("@AGENTS.md");
+      expect(fs.readFileSync(path.join(root, "CLAUDE.md"), "utf-8")).toBe("# Mine\n");
+
+      const agentsMd = path.join(root, "AGENTS.md");
+      fs.writeFileSync(agentsMd, "my rules");
+      const again = await runCli(["agents"], root);
+      expect(again.stdout).toContain("Left alone");
+      expect(fs.readFileSync(agentsMd, "utf-8")).toBe("my rules");
+
+      await runCli(["agents", "--overwrite"], root);
+      expect(fs.readFileSync(agentsMd, "utf-8")).not.toBe("my rules");
+    }, 60_000);
+  });
+
+  describe("play subcommand", () => {
+    it("passes its exit code and its help through", async () => {
+      const help = await runCli(["play", "--help"], tmpDir);
+      expect(help.code).toBe(0);
+      expect(help.stdout).toContain("Usage: arcade play");
+      const outside = await runCli(["play", "--json"], tmpDir);
+      expect(outside.code).toBe(2);
+      expect(JSON.parse(outside.stdout).ok).toBe(false);
+    });
   });
 
   describe("init subcommand", () => {
