@@ -19,6 +19,7 @@ import path from 'node:path';
 import { MockRendererAdapter } from '@babylonjsmarket/ecs';
 import type { EventBus, System, World } from '@babylonjsmarket/ecs';
 import { ArcadeGame, type LazyComponentResolver } from '../ArcadeGame.js';
+import { startGameClock } from './clock.js';
 import { ensureDom, servePublic, stubBrowser } from './dom.js';
 import { countEvents, listEntities, type EntityReport } from './inspect.js';
 import { keyInfo } from './keys.js';
@@ -37,6 +38,13 @@ export interface BootOptions {
   height?: number;
   /** Folder that answers `fetch('/…')`. Default `public` in the current folder. */
   publicDir?: string;
+  /**
+   * Run setTimeout, setInterval, requestAnimationFrame, performance.now and
+   * Date.now on game time, so `step(2)` fires a one-second timer. `arcade play`
+   * does. Off by default: they only move while the game steps, so a test that
+   * awaits its own setTimeout would wait forever.
+   */
+  gameTimers?: boolean;
   /** How a logged value becomes text in `errors` and `warnings`. */
   describe?: (value: unknown) => string;
 }
@@ -56,6 +64,8 @@ export interface HeadlessGame {
   events: Record<string, number>;
   /** Game time run so far. */
   readonly seconds: number;
+  /** Addresses being fetched from the network right now. */
+  readonly loading: string[];
   /** Run `seconds` of game time, one `dt` at a time (1/60 by default). */
   step(seconds: number, dt?: number): void;
   /** The same, but promises and fetches get to finish between frames. */
@@ -132,7 +142,8 @@ export async function bootGame(scene: SceneLike, opts: BootOptions = {}): Promis
   await ensureDom();
   const registry = await pickRegistry(opts.registry);
   stubBrowser(width, height);
-  const stopServing = servePublic(opts.publicDir ?? path.resolve('public'));
+  const loading = new Set<{ url: string }>();
+  const stopServing = servePublic(opts.publicDir ?? path.resolve('public'), loading);
 
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -141,6 +152,7 @@ export async function bootGame(scene: SceneLike, opts: BootOptions = {}): Promis
   const realWarn = console.warn;
   console.error = (...a: unknown[]) => { errors.push(text(a)); };
   console.warn = (...a: unknown[]) => { warnings.push(text(a)); };
+  const clock = opts.gameTimers ? startGameClock((e) => { errors.push(text([e])); }) : undefined;
 
   const canvas = document.createElement('canvas');
   canvas.id = 'renderCanvas';
@@ -180,21 +192,40 @@ export async function bootGame(scene: SceneLike, opts: BootOptions = {}): Promis
   countEvents(game.eventBus, events);
 
   const dispose = () => {
-    game.world.shutdown();
-    canvas.remove();
-    document.body.innerHTML = '';
-    stopServing();
-    console.error = realError;
-    console.warn = realWarn;
+    try {
+      game.world.shutdown(); // a System's onShutdown may throw
+    } finally {
+      clock?.restore();
+      canvas.remove();
+      document.body.innerHTML = '';
+      stopServing();
+      console.error = realError;
+      console.warn = realWarn;
+    }
   };
+
+  // There are no frames yet to move the clock, and loading may wait on a timer.
+  let booting = true;
+  const tick = () => {
+    if (!booting) return;
+    clock!.advance(10);
+    later(tick, 10);
+  };
+  if (clock) later(tick, 10);
 
   try {
     await game.init(canvas);
     await game.loadScene({ ...scene, name: scene.name ?? 'scene', entities: scene.entities ?? {} });
     await breathe(); // meshes and models arrive a moment after their entity
   } catch (e) {
-    dispose();
+    try {
+      dispose();
+    } catch {
+      /* half a game may not close cleanly; why it did not load matters more */
+    }
     throw e;
+  } finally {
+    booting = false;
   }
 
   const keyEvent = (type: 'keydown' | 'keyup', code: string) => {
@@ -216,6 +247,7 @@ export async function bootGame(scene: SceneLike, opts: BootOptions = {}): Promis
 
   let seconds = 0;
   const frame = (dt: number) => {
+    clock?.advance(dt * 1000);
     game.world.update(dt);
     seconds += dt;
   };
@@ -225,6 +257,9 @@ export async function bootGame(scene: SceneLike, opts: BootOptions = {}): Promis
     missing, errors, warnings, events,
     get seconds() {
       return Math.round(seconds * 1000) / 1000;
+    },
+    get loading() {
+      return [...loading].map((r) => r.url);
     },
     step(s, dt = FRAME) {
       for (let n = Math.round(s / dt); n > 0; n--) frame(dt);

@@ -13,7 +13,8 @@ import type { BootOptions, HeadlessGame, SceneLike } from "../testing/bootGame.j
 import type { EntityReport } from "../testing/inspect.js";
 import { findChrome, NO_CHROME, playInChrome } from "./chrome.js";
 import {
-  checkProject, findScene, importFrom, missingFiles, openForChrome, openForNode, serveScene, toSourceLines, type FoundScene, type ViteServer,
+  checkProject, findScene, importFrom, lastLoad, missingFiles, openForChrome, openForNode, realNow, serveScene, toSourceLines,
+  type FoundScene, type ViteServer,
 } from "./project.js";
 import { parseScript, parseSteps, UsageError, type Step } from "./steps.js";
 
@@ -39,7 +40,7 @@ Options:
   -h, --help              print this help
 
 Without --shot nothing is drawn and there is no physics engine: a body does not
-fall or bounce. Use --shot to check those.
+fall or bounce. Use --shot to check those. Timers (setTimeout) run on game time.
 
 Exit codes: 0 all good, 1 errors or missing components, 2 wrong use.`;
 
@@ -63,6 +64,8 @@ export interface PlayIO {
   out?: (text: string) => void;
   /** Where everything else goes. */
   say?: (line: string) => void;
+  /** How long to wait at the end for fetches still running, in ms. Default 5000. */
+  loadTimeout?: number;
 }
 
 interface PlayArgs {
@@ -123,8 +126,27 @@ export function collapse(lines: string[]): string[] {
   return [...seen].map(([l, n]) => (n > 1 ? `${l} (${n} times)` : l));
 }
 
+const QUIET_MS = 150;
+const later = globalThis.setTimeout; // the real one: the game's run on game time
+
+/**
+ * Loading takes real time, and game time goes by much faster. Wait until no
+ * fetch or module has been busy for a moment, so its errors are in the report.
+ * Returns whether anything was.
+ */
+async function finishLoading(game: HeadlessGame, giveUpAfter: number): Promise<boolean> {
+  const start = realNow();
+  let busy = -Infinity;
+  while (realNow() - Math.max(start, busy) < QUIET_MS && realNow() - start < giveUpAfter) {
+    await new Promise((done) => later(done, 10));
+    if (game.loading.length) busy = realNow();
+    if (lastLoad() > start) busy = Math.max(busy, lastLoad());
+  }
+  return busy > 0;
+}
+
 /** Run the steps on a headless game. Stops at the first error a System throws. */
-async function runSteps(game: HeadlessGame, steps: Step[]): Promise<void> {
+async function runSteps(game: HeadlessGame, steps: Step[], loadTimeout: number): Promise<void> {
   const tap = 1 / 60;
   for (const s of steps) {
     if ("wait" in s) {
@@ -141,11 +163,12 @@ async function runSteps(game: HeadlessGame, steps: Step[]): Promise<void> {
     }
   }
   await game.wait(tap); // so the last step has a frame to show in
+  if (await finishLoading(game, loadTimeout)) await game.wait(tap); // and so has what just arrived
 }
 
 type Played = Omit<PlayReport, "ok" | "scene">;
 
-async function playInNode(root: string, server: ViteServer, found: FoundScene, steps: Step[]): Promise<Played> {
+async function playInNode(root: string, server: ViteServer, found: FoundScene, steps: Step[], loadTimeout: number): Promise<Played> {
   const describe = (v: unknown) => errorLine(v, root, (e) => server.ssrFixStacktrace(e));
   const loose: string[] = [];
   const onLoose = (e: unknown) => { loose.push(describe(e)); };
@@ -158,22 +181,31 @@ async function playInNode(root: string, server: ViteServer, found: FoundScene, s
     };
     const { REGISTRY } = await server.ssrLoadModule("/src/registry.ts");
     try {
-      game = await bootGame(found.scene, { registry: REGISTRY, publicDir: path.join(root, "public"), describe });
-      await runSteps(game, steps);
+      game = await bootGame(found.scene, { registry: REGISTRY, publicDir: path.join(root, "public"), describe, gameTimers: true });
+      await runSteps(game, steps, loadTimeout);
     } catch (e) {
       loose.push(describe(e) + (game ? ` — stopped after ${game.seconds} s` : " — the scene did not load"));
     }
-    return {
+    // Before closing the game, which sends more events and empties the world.
+    const seen = {
       seconds: game?.seconds ?? 0,
       missing: game?.missing ?? [],
-      errors: [...(game?.errors ?? []), ...loose],
-      // The stand-in renderer "loads" any model, so look on disk for it.
-      warnings: [...(game?.warnings ?? []), ...missingFiles(root, found.scene).map((f) => `File not found: ${f}`)],
-      events: { ...game?.events }, // a copy: closing the game sends more
+      events: { ...game?.events },
       entities: game?.entities() ?? [],
     };
+    const warnings = [
+      // The stand-in renderer "loads" any model, so look on disk for it.
+      ...missingFiles(root, found.scene).map((f) => `File not found: ${f}`),
+      ...(game?.loading ?? []).map((url) => `Still loading when the play ended, so not checked: ${url}`),
+    ];
+    try {
+      game?.dispose();
+    } catch (e) {
+      loose.push(`${describe(e)} — while closing the game`);
+    }
+    await new Promise((done) => later(done, 0)); // a rejection from closing it lands here
+    return { ...seen, errors: [...(game?.errors ?? []), ...loose], warnings: [...(game?.warnings ?? []), ...warnings] };
   } finally {
-    game?.dispose();
     process.off("unhandledRejection", onLoose);
     process.off("uncaughtException", onLoose);
   }
@@ -190,9 +222,17 @@ async function shoot(server: ViteServer, found: FoundScene, steps: Step[], shot:
     url = `${base}?scene=${SCENE_URL}`;
   }
   const components = Object.values(found.scene.entities ?? {}).flatMap((e) => Object.keys(e.components ?? {}));
-  const seen = await playInChrome({ chrome, url, steps, shot, components: [...new Set(components)] });
+  const { otherScene, ...seen } = await playInChrome({ chrome, url, steps, shot, components: [...new Set(components)] });
   const seconds = steps.reduce((sum, s) => sum + ("wait" in s ? s.wait : "hold" in s ? s.seconds : 0), 0);
-  return { seconds, ...seen, errors: await toSourceLines(server, seen.errors), shot };
+  const errors = await toSourceLines(server, seen.errors);
+  if (otherScene && !found.isDefault) {
+    seen.missing = []; // compared with the wrong scene
+    errors.push(
+      `src/main.ts did not load "${found.label}", so the picture and this report show another scene. ` +
+      "It has to load the scene named by ?scene= in the page address, as the main.ts of a new project does.",
+    );
+  }
+  return { seconds, ...seen, errors, shot };
 }
 
 /** The report as JSON: one entity or error to a line, so it is short to read and easy to grep. */
@@ -249,14 +289,15 @@ export async function runPlay(args: string[], io: PlayIO = {}): Promise<number> 
     server = await (shot ? openForChrome : openForNode)(cwd, say);
     const found = await findScene(server, cwd, scene, cwd);
     report.scene = found.label;
-    Object.assign(report, shot ? await shoot(server, found, steps, shot, chrome!) : await playInNode(cwd, server, found, steps));
+    Object.assign(report, shot ? await shoot(server, found, steps, shot, chrome!) : await playInNode(cwd, server, found, steps, io.loadTimeout ?? 5000));
+    if (!Object.keys(found.scene.entities!).length) report.warnings.push("The scene has no entities, so nothing was tested.");
     report.errors = collapse(report.errors);
     report.warnings = collapse(report.warnings);
     report.ok = !report.errors.length && !report.missing.length;
     code = report.ok ? 0 : 1;
   } catch (e) {
     if (e instanceof UsageError) code = 2;
-    report.errors.push(e instanceof UsageError ? e.message : errorLine(e, cwd).replace(/^Error: /, ""));
+    report.errors.push(e instanceof UsageError ? e.message : errorLine(e, cwd, (x) => server?.ssrFixStacktrace(x)).replace(/^Error: /, ""));
   } finally {
     // A page Chrome left open can hold the server's sockets; do not wait for them.
     await Promise.race([server?.close(), new Promise((done) => setTimeout(done, 3000).unref())]);

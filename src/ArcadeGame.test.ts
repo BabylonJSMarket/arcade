@@ -517,14 +517,12 @@ describe('ArcadeGame — the arcade play hook', () => {
   const page = globalThis as { __ARCADE_PLAY__?: unknown };
   afterEach(() => { delete page.__ARCADE_PLAY__; });
 
-  it('tells a hook that was put there first about the game, when made and when started', () => {
-    const hook = { created: vi.fn(), started: vi.fn() };
+  it('tells a hook that was put there first about the game when it is made', () => {
+    const hook = { created: vi.fn() };
     page.__ARCADE_PLAY__ = hook;
     const game = new ArcadeGame(new MockRendererAdapter());
     expect(hook.created).toHaveBeenCalledWith(game);
-    expect(hook.started).not.toHaveBeenCalled();
     game.start();
-    expect(hook.started).toHaveBeenCalledWith(game);
   });
 
   it('puts nothing on the page by itself', () => {

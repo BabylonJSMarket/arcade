@@ -9,8 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import http from 'node:http';
 import { asText, collapse, errorLine, runPlay, type PlayReport } from './play';
-import { entryFile, importFrom, missingFiles, openForChrome, packageDir, quietLogger, solidForThePage, toSourceLines } from './project';
+import { entryFile, findScene, importFrom, missingFiles, openForChrome, packageDir, quietLogger, solidForThePage, toSourceLines } from './project';
 import * as chrome from './chrome';
 
 const PACKAGE = path.resolve(__dirname, '../..');
@@ -22,11 +23,18 @@ const FILES: Record<string, string> = {
   'index.html': '<script type="module" src="/src/main.ts"></script>',
   'public/level.json': '{ "name": "level", "entities": { "A": { "components": { "Walker": {} } } } }',
   'public/games/maze/scene.json': '{ "entities": { "M": { "components": { "Walker": {} } } } }',
+  'public/typo.json': '{ "name": "l", "entites": { "A": {} } }',
+  'public/empty.json': '{ "entities": {} }',
+  // Installed for real, not linked, and importing its own files as our packages do.
+  'node_modules/@babylonjsmarket/parts/package.json': '{ "name": "@babylonjsmarket/parts", "type": "module", "exports": "./index.js" }',
+  'node_modules/@babylonjsmarket/parts/index.js': "export * from './names'",
+  'node_modules/@babylonjsmarket/parts/names.js': "export const PLAYER = 'player'",
   'src/registry.ts': `
     const modules = import.meta.glob(['./components/*/*.ts']) as Record<string, () => Promise<Record<string, unknown>>>
     export const REGISTRY = Object.fromEntries(Object.entries(modules).map(([p, load]) => [p.split('/')[2], load]))`,
   'src/scenes/index.ts': `
-    const one = (name: string, components: object) => ({ name, entities: { Hero: { tags: ['player'], components } } })
+    import { PLAYER } from '@babylonjsmarket/parts'
+    const one = (name: string, components: object) => ({ name, entities: { Hero: { tags: [PLAYER], components } } })
     export const SCENES = {
       walk: one('walk', { Walker: {} }),
       gap: one('gap', { Walker: {}, Nope: {} }),
@@ -37,6 +45,11 @@ const FILES: Record<string, string> = {
       build: one('build', { Boom: { how: 'build' } }),
       hud: one('hud', { Hud: {} }),
       typo: one('typo', { Typo: {} }),
+      timer: one('timer', { Slow: { how: 'timer' } }),
+      late: one('late', { Slow: { how: 'late' } }),
+      import: one('import', { Slow: { how: 'import' } }),
+      net: one('net', { Slow: { how: 'net' } }),
+      close: one('close', { Walker: {}, Slow: { how: 'close' } }),
     }
     export const DEFAULT_SCENE = 'walk'`,
   'src/components/Walker/Walker.ts': `
@@ -78,6 +91,34 @@ const FILES: Record<string, string> = {
         }
       }
     }`,
+  // Work that is not done when the frame is.
+  'src/components/Slow/Slow.ts': `
+    import { Component, System, type EventBus } from '@babylonjsmarket/ecs'
+    export class SlowComponent extends Component {
+      static componentType = 'Slow'
+      how: string
+      constructor(d: { how: string }) { super(); this.how = d.how }
+    }
+    export class SlowSystem extends System {
+      protected query = { required: [SlowComponent] }
+      private how = ''
+      constructor(eventBus: EventBus) { super(eventBus) }
+      protected onEntityAdded(e: any) {
+        this.how = e.get(SlowComponent)!.how
+        if (this.how === 'timer') setTimeout(() => { throw new Error('boss spawn failed') }, 1000)
+        if (this.how === 'late') void new Promise((_, no) => window.setTimeout(() => no(new Error('gave up')), 1900))
+        if (this.how === 'import') void import('./Level').then((m) => m.start())
+        if (this.how === 'net') void fetch((globalThis as any).SLOW_URL).then(() => { throw new Error('bad answer') })
+      }
+      protected onShutdown() {
+        if (this.how !== 'close') return
+        console.error('closing')
+        void Promise.reject(new Error('nobody waits'))
+        throw new Error('bad shutdown')
+      }
+      protected onUpdate() {}
+    }`,
+  'src/components/Slow/Level.ts': "export const start = () => { throw new Error('bad level') }",
   // Solid's server build throws here; the page build draws.
   'src/components/Hud/Hud.ts': `
     import { Component } from '@babylonjsmarket/ecs'
@@ -161,6 +202,61 @@ describe('arcade play', () => {
     expect(code).toBe(1);
   }, 30_000);
 
+  it.each([
+    ['timer', /^Error: boss spawn failed \(.*src\/components\/Slow\/Slow\.ts:14:\d+\)$/],
+    ['late', /^Error: gave up \(.*Slow\.ts:15:\d+\)$/],
+    ['import', /^Error: bad level \(.*Level\.ts:1:\d+\)$/],
+  ])('reports an error that comes later: %s', async (scene, line) => {
+    const { code, report } = await play(scene, '--json');
+    expect(report().errors).toEqual([expect.stringMatching(line)]);
+    expect(code).toBe(1);
+  }, 30_000);
+
+  it('waits for a slow fetch, and warns about one that never ends', async () => {
+    const waiting: http.ServerResponse[] = [];
+    const slow = http.createServer((req, res) => {
+      if (req.url === '/never') waiting.push(res);
+      else setTimeout(() => res.end('ok'), 700);
+    });
+    await new Promise<void>((done) => slow.listen(0, '127.0.0.1', done));
+    const at = `http://127.0.0.1:${(slow.address() as { port: number }).port}`;
+    const g = globalThis as { SLOW_URL?: string };
+    try {
+      g.SLOW_URL = `${at}/slow`;
+      expect((await play('net', '--json')).report().errors).toEqual([expect.stringMatching(/^Error: bad answer /)]);
+      g.SLOW_URL = `${at}/never`;
+      let report = {} as PlayReport;
+      await runPlay(['net', '--json'], { cwd: root, out: (t) => { report = JSON.parse(t); }, say, loadTimeout: 300 });
+      expect(report).toMatchObject({ ok: true, warnings: [`Still loading when the play ended, so not checked: ${at}/never`] });
+    } finally {
+      delete g.SLOW_URL;
+      const unhandled = () => {};
+      process.once('unhandledRejection', unhandled); // the fetch we cut off
+      slow.closeAllConnections();
+      await new Promise((done) => slow.close(done));
+      await new Promise((done) => setTimeout(done, 50));
+      process.off('unhandledRejection', unhandled);
+    }
+  }, 30_000);
+
+  it('keeps the report when a System fails to close', async () => {
+    const { code, report } = await play('close', '--json', '--do', 'hold KeyD 1');
+    const r = report();
+    expect(r.errors).toEqual([
+      'closing',
+      expect.stringMatching(/^Error: bad shutdown \(SlowSystem\.onShutdown, src\/components\/Slow\/Slow\.ts:23:\d+\) — while closing the game$/),
+      expect.stringMatching(/^Error: nobody waits /),
+    ]);
+    expect(r.entities[0]).toMatchObject({ id: 'Hero', position: [2, 0, 0] });
+    expect(r.events['world.update.start']).toBeGreaterThan(50);
+    expect(r.seconds).toBeCloseTo(1.017, 2);
+    expect(code).toBe(1);
+  }, 30_000);
+
+  it('warns that a scene with no entities tests nothing', async () => {
+    expect((await play('public/empty.json', '--json')).report()).toMatchObject({ ok: true, warnings: [expect.stringContaining('no entities')] });
+  }, 30_000);
+
   it('keeps what the game prints off stdout', async () => {
     const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const real = process.stdout.write;
@@ -192,6 +288,8 @@ describe('arcade play', () => {
     [['walk', 'KeyD'], 'one scene at a time'],
     [['nowhere'], 'No scene "nowhere". Scenes here: walk, gap'],
     [['vite.config.js'], 'is not a scene JSON'],
+    [['package.json'], 'package.json is not a scene: it needs "entities"'],
+    [['public/typo.json'], 'is not a scene: it needs "entities"'],
   ])('exits 2 for wrong use: %j', async (args, why) => {
     const { code, text } = await play(...args);
     expect(code).toBe(2);
@@ -234,7 +332,7 @@ describe('arcade play', () => {
         url = r.url;
         expect(await (await fetch(new URL('/', r.url))).text()).toContain('/src/main.ts');
         if (query) expect((await (await fetch(new URL('/__arcade_play/scene.json', r.url))).json()).name).toBe('gap');
-        return { missing: [], errors: ['x', 'x'], warnings: [], events: {}, entities: [] };
+        return { missing: [], errors: ['x', 'x'], warnings: [], events: {}, entities: [], otherScene: false };
       });
       const { code, report } = await play(...(scene ? [scene] : []), '--json', '--shot', 'out/a.png', '--do', 'wait 1; hold KeyD 0.5; press Space');
       expect(report()).toMatchObject({ ok: false, seconds: 1.5, errors: ['x (2 times)'], shot: path.join(root, 'out/a.png') });
@@ -244,6 +342,22 @@ describe('arcade play', () => {
       expect(run.mock.calls[0][0].components).toEqual(scene ? ['Walker', 'Nope'] : ['Walker']);
       await expect(fetch(url)).rejects.toThrow();
     }, 30_000);
+
+  it('--shot fails when main.ts played another scene than the one asked for', async () => {
+    vi.spyOn(chrome, 'findChrome').mockReturnValue('/chrome');
+    vi.spyOn(chrome, 'playInChrome').mockImplementation(async (r) => {
+      if (r.url.includes('?scene=')) {
+        const served = await (await fetch(new URL('/__arcade_play/scene.json', r.url))).json();
+        expect(served[chrome.SCENE_MARK]).toBe(true);
+      }
+      return { missing: ['Nope'], errors: [], warnings: [], events: {}, entities: [], otherScene: true };
+    });
+    const { code, report } = await play('gap', '--json', '--shot', 'out/a.png', '--do', 'wait 0');
+    expect(report()).toMatchObject({ ok: false, missing: [], errors: [expect.stringContaining('src/main.ts did not load "gap"')] });
+    expect(code).toBe(1);
+    // The default scene is main.ts's own to load, so there is no mark to look for.
+    expect((await play('--json', '--shot', 'out/a.png', '--do', 'wait 0')).report().errors).toEqual([]);
+  }, 30_000);
 
   it('writes to the real stdout and stderr by default', async () => {
     const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -337,6 +451,15 @@ describe('loading from the project', () => {
       const column = served.code.split('\n')[there - 1].indexOf('new TypeError') + 1;
       expect(await toSourceLines(server, [`Error: x (${file}:${there}:${column})`, 'plain', 'Error: y (src/none.ts:1:1)']))
         .toEqual([`Error: x (${file}:${here})`, 'plain', 'Error: y (src/none.ts)']);
+    } finally {
+      await server.close();
+    }
+  }, 30_000);
+
+  it('loads scenes that import our packages, installed for real, on the --shot server too', async () => {
+    const server = await openForChrome(root, say);
+    try {
+      expect((await findScene(server, root, undefined, root)).scene.entities).toHaveProperty('Hero.tags', ['player']);
     } finally {
       await server.close();
     }

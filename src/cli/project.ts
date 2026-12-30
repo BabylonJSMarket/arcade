@@ -12,6 +12,7 @@ import net from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { SceneLike } from "../testing/bootGame.js";
+import { SCENE_MARK } from "./chrome.js";
 import { UsageError } from "./steps.js";
 
 type Json = Record<string, any>;
@@ -72,6 +73,18 @@ export function quietLogger(say: (line: string) => void): Json {
 }
 
 /**
+ * Our packages go through Vite, not Node: their files import each other without
+ * extensions, which Node will not load.
+ */
+const OURS = /^@babylonjsmarket\//;
+
+/** Milliseconds on a clock no game timer can touch. */
+export const realNow = (): number => process.uptime() * 1000;
+let loadedAt = 0;
+/** When Vite was last asked for a module, on `realNow`. */
+export const lastLoad = (): number => loadedAt;
+
+/**
  * In Node, `solid-js` means its server build, which throws as soon as a HUD
  * tries to draw. Hand out the browser build instead: there is a page here.
  */
@@ -84,9 +97,13 @@ export function solidForThePage(root: string): Json {
       // No pre-bundling: it is for browsers, is slow, and would write into the
       // cache a running `npm run dev` is using.
       config.optimizeDeps = { noDiscovery: true, include: [] };
-      return { ssr: { noExternal: [/^@babylonjsmarket\//, /^solid-js/] } };
+      return { ssr: { noExternal: [OURS, /^solid-js/] } };
+    },
+    transform() {
+      loadedAt = realNow();
     },
     resolveId(id: string) {
+      loadedAt = realNow();
       const sub = /^solid-js(\/web|\/store)?$/.exec(id);
       if (!sub || !dir) return null;
       const file = path.join(dir, sub[1] ?? "", "dist", "dev.js");
@@ -133,6 +150,7 @@ export async function openForChrome(root: string, say: (line: string) => void): 
     root,
     clearScreen: false,
     customLogger: quietLogger(say),
+    ssr: { noExternal: [OURS] }, // for findScene; the page itself is not affected
     server: { port: await freePort(), strictPort: true, host: "127.0.0.1", open: false },
   });
   return server;
@@ -145,7 +163,7 @@ export function serveScene(server: ViteServer, url: string, scene: SceneLike): v
     handle: (req, res, next) => {
       if (String(req.url).split("?")[0] !== url) return next();
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify(scene));
+      res.end(JSON.stringify({ ...scene, [SCENE_MARK]: true }));
     },
   });
 }
@@ -176,6 +194,16 @@ export interface FoundScene {
 
 /** A name in SCENES, a game in public/games, or a path to a scene JSON. */
 export async function findScene(server: ViteServer, root: string, wanted: string | undefined, cwd: string): Promise<FoundScene> {
+  const found = await lookUpScene(server, root, wanted, cwd);
+  // Without this, any other JSON (or a misspelled key) plays as an empty world and passes.
+  const { entities } = (found.scene ?? {}) as Json;
+  if (!entities || typeof entities !== "object" || Array.isArray(entities)) {
+    throw new UsageError(`${found.label} is not a scene: it needs "entities": { "<name>": { "components": { … } } }.`);
+  }
+  return found;
+}
+
+async function lookUpScene(server: ViteServer, root: string, wanted: string | undefined, cwd: string): Promise<FoundScene> {
   const { SCENES = {}, DEFAULT_SCENE } = await server.ssrLoadModule("/src/scenes/index.ts");
   const label = wanted ?? DEFAULT_SCENE;
   if (Object.hasOwn(SCENES, label)) return { label, scene: SCENES[label], isDefault: label === DEFAULT_SCENE };

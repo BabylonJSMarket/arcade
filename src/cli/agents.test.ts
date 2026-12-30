@@ -63,6 +63,17 @@ describe('writeAgentFiles', () => {
     expect(read('AGENTS.md')).toBe('agents 2');
   });
 
+  it('does not take Windows line endings for an edit', () => {
+    put(payload, 'AGENTS.md', 'one\ntwo\n');
+    writeAgentFiles(root, payload);
+    put(root, 'AGENTS.md', 'one\r\ntwo\r\n'); // a fresh clone with core.autocrlf
+    expect(writeAgentFiles(root, payload)).toMatchObject({ kept: [], updated: [] });
+    put(payload, 'AGENTS.md', 'one\ntwo\nthree\n');
+    expect(writeAgentFiles(root, payload).updated).toContain('AGENTS.md');
+    put(root, 'AGENTS.md', 'one\r\nmine\r\n');
+    expect(writeAgentFiles(root, payload).kept).toEqual(['AGENTS.md']);
+  });
+
   it("does not touch an AGENTS.md the person had before we came", () => {
     put(root, 'AGENTS.md', 'mine');
     expect(writeAgentFiles(root, payload).kept).toEqual(['AGENTS.md']);

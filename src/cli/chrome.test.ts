@@ -7,7 +7,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chromeCandidates, findChrome, playInChrome, type ChromeRun } from './chrome';
+import { MockRendererAdapter } from '@babylonjsmarket/ecs';
+import { ArcadeGame } from '../ArcadeGame';
+import { chromeCandidates, findChrome, playInChrome, readGame, SCENE_MARK, watchGame, type ChromeRun } from './chrome';
 
 const FAKE = `#!${process.execPath}
 const fs = require('fs'), path = require('path');
@@ -88,7 +90,7 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 describe('playInChrome', () => {
   it('sends real key and mouse input, saves the picture, reports, and stops Chrome', async () => {
     const r = await playInChrome({ ...run, steps: [{ wait: 0.01 }, { hold: 'KeyD', seconds: 0.2 }, { press: 'Enter' }, { press: 'ArrowLeft' }, { click: [640, 400] }] });
-    expect(r).toEqual({ missing: ['Nope'], events: { a: 1 }, entities: [], errors: [], warnings: [] });
+    expect(r).toEqual({ missing: ['Nope'], events: { a: 1 }, entities: [], errors: [], warnings: [] }); // no `otherScene` in this stand-in
     expect(fs.readFileSync(run.shot, 'utf8')).toBe('a picture');
 
     const input = log().filter((l) => l.method?.startsWith('Input.')).map((l) => l.params);
@@ -122,6 +124,21 @@ describe('playInChrome', () => {
   it('stops a Chrome that ignores being asked', async () => {
     plan({ stubborn: true });
     await playInChrome(run);
+    expectCleanedUp();
+  }, 15_000);
+
+  it('still cleans up if this process ends while Chrome is closing', async () => {
+    plan({ stubborn: true });
+    const before = process.listeners('exit');
+    const going = playInChrome(run);
+    await vi.waitFor(() => expect(log().some((l) => l.method === 'SIGTERM')).toBe(true), 5000);
+    const ours = process.listeners('exit').filter((l) => !before.includes(l));
+    expect(ours).toHaveLength(1);
+    ours[0](0);
+    const profile = log()[0].argv.find((a: string) => a.startsWith('--user-data-dir=')).split('=')[1];
+    expect(fs.existsSync(profile)).toBe(false);
+    await going;
+    expect(process.listeners('exit')).toEqual(before);
     expectCleanedUp();
   }, 15_000);
 
@@ -199,9 +216,44 @@ describe('playInChrome', () => {
     expect((await playInChrome({ ...run, startTimeout: 300 })).errors).toHaveLength(1);
   });
 
+  it('does not wait for a game whose code will not load', async () => {
+    plan({ neverStarts: true, game: null, events: [
+      ['Network.responseReceived', { type: 'Script', response: { url: 'http://h/src/main.ts', mimeType: '', status: 500 } }],
+    ] });
+    const r = await playInChrome(run); // the default start timeout is 90 s
+    expect(r.errors).toEqual([expect.stringContaining('Could not load /src/main.ts'), expect.stringContaining('The game never started')]);
+  });
+
   it.each([['a.jpg', 'jpeg'], ['a.webp', 'webp'], ['a.png', 'png']])('saves %s as %s', async (name, format) => {
     await playInChrome({ ...run, shot: path.join(dir, name) });
     expect(log().find((l) => l.method === 'Page.captureScreenshot').params).toEqual({ format });
+  });
+});
+
+describe('the code that runs in the page', () => {
+  const page = globalThis as Record<string, any>;
+  const read = (): any => (0, eval)(readGame(['Nope']));
+  afterEach(() => { delete page.__ARCADE_PLAY__; });
+
+  it('sees a game run whoever drives its loop, and only the first game', () => {
+    expect(read()).toBeNull();
+    (0, eval)(watchGame());
+    expect(read()).toBeNull();
+    const game = new ArcadeGame(new MockRendererAdapter());
+    const second = new ArcadeGame(new MockRendererAdapter());
+    second.world.update(1 / 60);
+    expect(page.__ARCADE_PLAY__.running).toBe(false);
+    game.world.update(1 / 60); // as the --demo main.ts does, without game.start()
+    expect(page.__ARCADE_PLAY__.running).toBe(true);
+    expect(read()).toMatchObject({ missing: ['Nope'], events: { 'world.update.start': 1 }, entities: [] });
+  });
+
+  it.each([[true, false], [false, true]])('knows whether the game loaded our scene: %s', async (ours, otherScene) => {
+    (0, eval)(watchGame());
+    const game = new ArcadeGame(new MockRendererAdapter());
+    await game.loadScene({ name: 's', entities: { A: { components: {} } }, ...(ours ? { [SCENE_MARK]: true } : {}) });
+    game.world.update(1 / 60);
+    expect(read()).toMatchObject({ otherScene, entities: [{ id: 'A' }] });
   });
 });
 

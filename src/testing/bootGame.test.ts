@@ -26,7 +26,21 @@ class BoomSystem extends System {
   constructor(bus: EventBus) { super(bus); }
   protected onUpdate() { throw new Error('boom'); }
 }
+/** Works on a page timer, and fails when closed if told to. */
+class TimedComponent extends Component { static componentType = 'Timed'; }
+class TimedSystem extends System {
+  static failClosing = false;
+  protected query = { required: [TimedComponent] };
+  constructor(bus: EventBus) { super(bus); }
+  protected onInitialize() { setTimeout(() => { throw new Error('boss spawn failed'); }, 1000); }
+  protected onUpdate() {}
+  protected onShutdown() { if (TimedSystem.failClosing) throw new Error('bad shutdown'); }
+}
 const registry = {
+  Timed: async () => {
+    await new Promise((done) => setTimeout(done, 30)); // a module that waits on a timer to load
+    return { TimedComponent, TimedSystem };
+  },
   Mover: async () => ({ MoverComponent, MoverSystem }),
   Boom: async () => ({ BoomComponent, BoomSystem }),
   Broken: async () => { throw new Error('bad import'); },
@@ -114,6 +128,63 @@ describe('bootGame', () => {
     await expect(bootGame(scene({ Bad: {} }), { registry: bad as never })).rejects.toThrow('no data');
     expect(console.error).toBe(error);
     expect(document.querySelector('canvas')).toBeNull();
+  });
+
+  it('runs timers on game time when asked, from boot on', async () => {
+    const real = setTimeout;
+    const g = await boot({ Timed: {} }, { gameTimers: true });
+    g.step(0.5);
+    expect(g.errors).toEqual([]);
+    g.step(0.6);
+    expect(g.errors).toEqual(['Error: boss spawn failed']);
+    g.dispose();
+    expect(setTimeout).toBe(real);
+  });
+
+  it('gives everything back when a System fails to close, and passes the error on', async () => {
+    const { error, warn } = console;
+    const real = [setTimeout, fetch];
+    const g = await boot({ Timed: {} }, { gameTimers: true });
+    game = undefined;
+    TimedSystem.failClosing = true;
+    try {
+      expect(() => g.dispose()).toThrow('bad shutdown');
+    } finally {
+      TimedSystem.failClosing = false;
+    }
+    expect([console.error, console.warn, setTimeout, fetch]).toEqual([error, warn, ...real]);
+    expect(document.querySelector('canvas')).toBeNull();
+  });
+
+  it('says why a scene did not load, even if it cannot be closed either', async () => {
+    const { error } = console;
+    class BadComponent { constructor() { throw new Error('no data'); } }
+    class BadSystem extends System {
+      protected query = { required: [] };
+      constructor(bus: EventBus) { super(bus); }
+      protected onUpdate() {}
+      protected onShutdown() { throw new Error('bad shutdown'); }
+    }
+    await expect(bootGame(scene({ Bad: {} }), { registry: { Bad: async () => ({ BadComponent, BadSystem }) } as never })).rejects.toThrow('no data');
+    expect(console.error).toBe(error);
+  });
+
+  it('lists what is still being fetched', async () => {
+    const before = globalThis.fetch;
+    let answer = (_: Response) => {};
+    globalThis.fetch = (() => new Promise((done) => { answer = done; })) as never;
+    try {
+      const g = await boot({ Mover: {} });
+      const got = fetch('https://example.com/scores');
+      expect(g.loading).toEqual(['https://example.com/scores']);
+      answer(new Response('ok'));
+      await got;
+      expect(g.loading).toEqual([]);
+      g.dispose();
+      game = undefined;
+    } finally {
+      globalThis.fetch = before;
+    }
   });
 
   it('names what is running when asked for a System that is not', async () => {

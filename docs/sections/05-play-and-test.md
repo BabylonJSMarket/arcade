@@ -55,7 +55,7 @@ Play stops at the first error a System throws, because that System would throw a
 | --- | --- |
 | 0 | No errors, nothing missing |
 | 1 | Errors, missing components, or it could not run |
-| 2 | Wrong use: an unknown option, step, key or scene |
+| 2 | Wrong use: an unknown option, step, key or scene, or a file that is not a scene |
 
 `ok: true` means nothing broke. It does not mean the game does what you wanted. Read `events` and `entities` for that.
 
@@ -65,7 +65,7 @@ Play stops at the first error a System throws, because that System would throw a
 npx arcade play --do "hold KeyW 1" --shot shot.png
 ```
 
-`--shot` plays the same steps in the Chrome on your machine, against the project's own dev server, and saves a picture. The report comes from that run too, so it includes real physics. It uses a fresh, temporary Chrome profile, never yours, and closes Chrome and the server when it is done.
+`--shot` plays the same steps in the Chrome on your machine, against the project's own dev server, and saves a picture. The report comes from that run too, so it includes real physics. If you name a scene, `src/main.ts` has to load it from `?scene=` in the page address, as a new project's does. If it plays another scene, that is an error. It uses a fresh, temporary Chrome profile, never yours, and closes Chrome and the server when it is done.
 
 Edge, Brave and Chromium work as well. If yours is somewhere unusual, set `CHROME_PATH`.
 
@@ -80,7 +80,9 @@ Edge, Brave and Chromium work as well. If yours is somewhere unusual, set `CHROM
 | Engine plugins (`adapter/register.ts`) | No | Yes |
 | How it looks | No | Yes |
 
-Without `--shot`, seconds are game time and pass much faster than real ones. Code that waits on `setTimeout` or `requestAnimationFrame` will seem slow. Count `dt` in `onUpdate` instead.
+Without `--shot`, seconds are game time and pass much faster than real ones. `setTimeout`, `setInterval`, `requestAnimationFrame`, `performance.now` and `Date.now` run on game time too, so a one-second timer fires one second into the play. A timer set for later than the play lasts never fires, so `wait` long enough to see it.
+
+Loading takes real time. At the end, play waits up to 5 seconds for fetches that are still running. If one is not done by then, a warning names it.
 
 A click without `--shot` always lands on the canvas, never on an HTML button over it.
 
@@ -116,6 +118,7 @@ It finds `src/registry.ts` by itself. Outside a scaffold, pass your own: `bootGa
 | `hold(code, seconds)`, `press(code)`, `click(x, y)` | Input. A tap or a click lasts one frame |
 | `keyDown`, `keyUp`, `pointerDown`, `pointerUp` | The halves of those, to hold two keys at once or to drag |
 | `entities()`, `events`, `seconds` | What the report shows |
+| `loading` | Addresses still being fetched from the network |
 | `system(name)` | A running System by class name |
 | `project(x, y, z)` | Where a world point lands on the canvas, or `null`. It only knows perspective cameras, not `ArcCamera` |
 | `world`, `eventBus`, `renderer`, `canvas`, `game` | The real objects |
@@ -123,6 +126,8 @@ It finds `src/registry.ts` by itself. Outside a scaffold, pass your own: `bootGa
 | `dispose()` | Stops the game. Always call it |
 
 `step` throws what a System throws, so the test fails there.
+
+In a test, `setTimeout` is the real one, so `step(2)` does not fire a one-second timer. To run timers on game time, as `arcade play` does, use `bootGame(scene, { gameTimers: true })`. They stop between steps, so do not await your own `setTimeout` before `dispose()`.
 
 ## A project made before this
 

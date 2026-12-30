@@ -129,30 +129,49 @@ export interface ChromeResult {
   warnings: string[];
   events: Record<string, number>;
   entities: EntityReport[];
+  /** The game runs, but it never loaded the scene we served it (see `SCENE_MARK`). */
+  otherScene: boolean;
 }
+
+/** A key in the scene JSON we serve, so the page can tell it from the game's own scenes. */
+export const SCENE_MARK = "__arcadePlay";
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const TAP_MS = 60;
 const QUIET_MS = 600;
 
-/** Runs in the page, before the page's own code: remembers the game and counts its events. */
-function watchGame(): string {
+/**
+ * Runs in the page, before the page's own code: remembers the first game made,
+ * counts its events, and notes if it loads our scene. The game is running once
+ * its world updates, whoever drives the loop.
+ */
+export function watchGame(): string {
   return `globalThis.__ARCADE_PLAY__ = {
   events: {},
-  created(game) { this.game ??= game; if (this.game === game) (${countEvents.toString()})(game.eventBus, this.events); },
-  started() { this.running = true; },
+  get running() { return !!this.events["world.update.start"]; },
+  created(game) {
+    if (this.game) return;
+    this.game = game;
+    (${countEvents.toString()})(game.eventBus, this.events);
+    const load = game.loadScene;
+    game.loadScene = (scene, ...rest) => {
+      if (scene?.${SCENE_MARK}) this.sawOurs = true;
+      return load.call(game, scene, ...rest);
+    };
+  },
 };`;
 }
 
 /** Runs in the page, at the end: what `arcade play --json` prints. */
-function readGame(components: string[]): string {
+export function readGame(components: string[]): string {
   return `(() => {
   const play = globalThis.__ARCADE_PLAY__;
   const game = play?.game;
   if (!game) return null;
   return {
     events: play.events,
+    otherScene: play.running && !play.sawOurs,
     missing: ${JSON.stringify(components)}.filter((c) => !game.sceneLoader.getComponentClass(c)),
     entities: (${listEntities.toString()})(game.world, game.renderer),
   };
@@ -236,10 +255,11 @@ export async function playInChrome(run: ChromeRun): Promise<ChromeResult> {
   try {
     return await drive(tools, { ...run, width, height });
   } finally {
-    process.off("exit", lastResort);
-    for (const signal of SIGNALS) process.off(signal, quit);
     await stopChild(child, gone);
     deleteProfile();
+    // Last, so a Ctrl+C while Chrome is still closing cleans up too.
+    process.off("exit", lastResort);
+    for (const signal of SIGNALS) process.off(signal, quit);
   }
 }
 
@@ -259,7 +279,7 @@ async function drive(tools: Devtools, run: ChromeRun & { width: number; height: 
   let errors: string[] = [];
   let warnings: string[] = [];
   let page = 0; // goes up each time the page loads
-  let crashed = false; // an uncaught error since the page loaded
+  let crashed = false; // an uncaught error, or a file that would not load, since the page loaded
   let busyAt = Date.now();
   const loading = new Set<string>();
 
@@ -284,7 +304,11 @@ async function drive(tools: Devtools, run: ChromeRun & { width: number; height: 
       // The dev server answers a missing file with the page itself, and a 200,
       // so a model that is not there fails without a word.
       const { pathname } = new URL(p.response.url);
-      if (p.type !== "Document" && p.response.mimeType === "text/html" && !pathname.endsWith(".html")) {
+      // A module Vite cannot build (a typo in main.ts) throws nothing in the page.
+      if (p.type === "Script" && p.response.status >= 500) {
+        crashed = true;
+        errors.push(`Could not load ${decodeURIComponent(pathname)}. The dev server's message on stderr says why.`);
+      } else if (p.type !== "Document" && p.response.mimeType === "text/html" && !pathname.endsWith(".html")) {
         warnings.push(`File not found: ${decodeURIComponent(pathname)}`);
       }
     } else if (method === "Network.requestWillBeSent") {
@@ -351,7 +375,7 @@ async function drive(tools: Devtools, run: ChromeRun & { width: number; height: 
   fs.mkdirSync(path.dirname(run.shot), { recursive: true });
   fs.writeFileSync(run.shot, Buffer.from(data, "base64"));
 
-  const seen = (await evaluate(readGame(run.components))) ?? { missing: [], events: {}, entities: [] };
+  const seen = (await evaluate(readGame(run.components))) ?? { missing: [], events: {}, entities: [], otherScene: false };
   return { ...seen, errors, warnings };
 }
 

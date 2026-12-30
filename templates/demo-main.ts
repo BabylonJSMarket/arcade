@@ -15,7 +15,10 @@ import type { RendererAdapter } from '@babylonjsmarket/ecs/renderer-types'
 import { SCENES, DEFAULT_SCENE } from './scenes'
 import { REGISTRY } from './registry'
 
-const SCENE = SCENES[DEFAULT_SCENE]
+// `?scene=<url>` shows that scene JSON instead. `bjs download <asset>` and
+// `arcade play --shot` open the page that way.
+const sceneUrl = new URLSearchParams(window.location.search).get('scene')
+const SCENE = sceneUrl ? await fetch(sceneUrl).then((r) => r.json()) : SCENES[DEFAULT_SCENE]
 
 async function run(
   make: () => RendererAdapter,

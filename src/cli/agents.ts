@@ -40,7 +40,9 @@ export interface AgentFilesResult {
   claudeMdNeedsImport: boolean;
 }
 
-const hash = (data: Buffer): string => createHash("sha256").update(data).digest("hex");
+/** Git on Windows checks files out with CRLF line endings. That is not an edit, so they hash the same. */
+const hash = (data: Buffer): string =>
+  createHash("sha256").update(data.toString("latin1").replaceAll("\r\n", "\n"), "latin1").digest("hex");
 
 function filesIn(dir: string, prefix = ""): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>

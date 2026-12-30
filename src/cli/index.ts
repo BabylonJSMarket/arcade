@@ -637,12 +637,12 @@ async function init() {
   const viteExtras = demo ? ["@dimforge/rapier3d-compat", "@babylonjs/lite"] : (rc.viteExtras ?? []);
   const demoDedupe = viteExtras.map((p) => `\n      '${p}',`).join("");
   const demoExclude = viteExtras.map((p) => `, '${p}'`).join("");
-  // Three: ecs is excluded too, and Babylon is not pre-bundled. Vite 8's
-  // pre-bundle turns ThreeAdapter's @vite-ignore imports into literal
-  // `three/addons/...` imports, which fail to resolve (Three comes from the CDN
-  // import map, not node_modules).
+  // Three (the demo runs it too): ecs is excluded as well. Vite 8's pre-bundle
+  // turns ThreeAdapter's @vite-ignore imports into literal `three/addons/...`
+  // imports, which fail to resolve (Three comes from the CDN import map, not
+  // node_modules). A project with only Three does not pre-bundle Babylon.
   const isThree = renderer === "three" && !demo;
-  const ecsExclude = isThree ? ", '@babylonjsmarket/ecs'" : "";
+  const ecsExclude = isThree || demo ? ", '@babylonjsmarket/ecs'" : "";
   const includeLine = isThree ? "" : "\n    include: ['@babylonjs/core', '@babylonjs/loaders']";
   write(
     "vite.config.js",

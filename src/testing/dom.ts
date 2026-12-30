@@ -109,16 +109,21 @@ export function stubBrowser(width: number, height: number): void {
 
 /**
  * Answer page-relative fetches (`/games/x/scene.json`) from the project's
- * public folder, the way the dev server does. Returns the undo.
+ * public folder, the way the dev server does. Returns the undo. Requests that
+ * go out to the network are in `loading` until they are answered.
  */
-export function servePublic(dir: string): () => void {
+export function servePublic(dir: string, loading: Set<{ url: string }> = new Set()): () => void {
   const real = globals.fetch as typeof fetch;
   const win = window as unknown as Loose;
   const winReal = win.fetch;
   const origin = window.location.origin;
   const fake = async (input: unknown, init?: RequestInit): Promise<Response> => {
     const url = new URL(String((input as Loose)?.url ?? input), window.location.href);
-    if (url.origin !== origin) return real(input as RequestInfo, init);
+    if (url.origin !== origin) {
+      const request = { url: url.href };
+      loading.add(request);
+      return real(input as RequestInfo, init).finally(() => loading.delete(request));
+    }
     const file = path.join(dir, path.normalize(decodeURIComponent(url.pathname)));
     try {
       return new Response(new Uint8Array(fs.readFileSync(file)));

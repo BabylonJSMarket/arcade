@@ -362,6 +362,11 @@ describe("arcade CLI", () => {
       const vite = fs.readFileSync(path.join(tmpDir, dir, "vite.config.js"), "utf-8");
       expect(vite).toContain("@dimforge/rapier3d-compat");
       expect(vite).toContain("@babylonjs/lite");
+      // It runs ThreeAdapter, so ecs must not be pre-bundled (see --renderer three); Babylon still is.
+      expect(vite).toMatch(/exclude: \[[^\]]*'@babylonjsmarket\/ecs'/);
+      expect(vite).toContain("include: ['@babylonjs/core'");
+      const main = fs.readFileSync(path.join(tmpDir, dir, "src", "main.ts"), "utf-8");
+      expect(main).toContain(".get('scene')"); // `arcade play <scene> --shot` opens it that way
     }, 60_000);
   });
 
