@@ -183,6 +183,13 @@ describe("arcade CLI", () => {
       expect(testTs).not.toContain("@vitest-environment");
     }, 60_000);
 
+    it("installs clean: no parse5 7 (high advisory), and a ruling on fsevents' install script", async () => {
+      await runCli([dir, "--overwrite"], tmpDir);
+      const pkg = JSON.parse(fs.readFileSync(path.join(tmpDir, dir, "package.json"), "utf-8"));
+      expect(pkg.overrides).toEqual({ "babel-plugin-jsx-dom-expressions": { parse5: "^8.1.1" } });
+      expect(pkg.allowScripts).toEqual({ fsevents: false });
+    }, 60_000);
+
     it("pins vite 8 + typescript 6 with a vite-8-ready solid plugin", async () => {
       await runCli([dir, "--overwrite"], tmpDir);
       const root = path.join(tmpDir, dir);

@@ -610,6 +610,16 @@ async function init() {
       "@babylonjsmarket/eslint-plugin": range(ESLINT_PLUGIN_VERSION),
       ...engineDevDeps,
     },
+    // vite-plugin-solid's JSX compiler asks for parse5 7, and every 7.x has a
+    // high advisory (GHSA-wp8c-jm64-5g84), so a new project's first `npm install`
+    // reported 3 high vulnerabilities. 8.1.1 is the fixed one, and jsdom already
+    // uses it. Drop this when babel-plugin-jsx-dom-expressions moves to parse5 8.
+    overrides: {
+      "babel-plugin-jsx-dom-expressions": { parse5: "^8.1.1" },
+    },
+    // npm 11.20+ warns about every install script nobody has ruled on. fsevents
+    // (vite's file watcher on a Mac) ships its binary built, so the answer is no.
+    allowScripts: { fsevents: false },
   };
   write("package.json", JSON.stringify(pkg, null, 2) + "\n");
 
